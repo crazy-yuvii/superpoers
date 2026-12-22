@@ -20,7 +20,7 @@ public final class PowerHudOverlay {
 
     public static void extract(GuiGraphicsExtractor graphics, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
-        if (!hudEnabled || mc.player == null || mc.options.hideGui) return;
+         if (!hudEnabled || mc.player == null) return;
 
         PlayerPowerData data = ModAttachments.get(mc.player);
         List<PowerType> unlocked = data.unlockedOrdered();
