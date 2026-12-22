@@ -11,15 +11,12 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
-/**
- * Safely extracts 1 Tier of your currently selected power back into a physical Power Orb
- * for SMP trading, vaults, ransoms, or lending powers to teammates.
- */
 public final class PowerExtractorItem extends Item {
     public PowerExtractorItem(Properties properties) {
         super(properties);
@@ -48,7 +45,9 @@ public final class PowerExtractorItem extends Item {
 
         ItemStack orb = new ItemStack(ModItems.orbFor(active));
         if (!serverPlayer.getInventory().add(orb)) {
-            serverPlayer.drop(orb, false);
+            ItemEntity drop = new ItemEntity(level, serverPlayer.getX(), serverPlayer.getY() + 0.5, serverPlayer.getZ(), orb);
+            drop.setDefaultPickUpDelay();
+            level.addFreshEntity(drop);
         }
 
         level.playSound(null, serverPlayer.blockPosition(), SoundEvents.BEACON_DEACTIVATE, SoundSource.PLAYERS, 1.0f, 1.3f);
