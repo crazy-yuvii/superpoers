@@ -8,12 +8,14 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
@@ -36,9 +38,13 @@ public final class PowerEventHandlers {
             ModAttachments.set(victim, data.withRemovedTier(dropped));
 
             ItemStack orb = new ItemStack(ModItems.orbFor(dropped));
-            victim.drop(orb, true, false);
 
             if (victim.level() instanceof ServerLevel sl) {
+                ItemEntity droppedOrb = new ItemEntity(sl, victim.getX(), victim.getY() + 0.5, victim.getZ(), orb);
+                droppedOrb.setGlowingTag(true);
+                droppedOrb.setDefaultPickUpDelay();
+                sl.addFreshEntity(droppedOrb);
+
                 sl.getServer().getPlayerList().broadcastSystemMessage(
                     Component.literal("⚡ " + victim.getGameProfile().name() + " dropped a ")
                         .withStyle(ChatFormatting.GOLD)
@@ -49,14 +55,13 @@ public final class PowerEventHandlers {
             }
         });
 
-        // Cross-Power Combo: Invisibility + Super Strength => Phantom Ambush (guaranteed heavy knockback crit!)
+        // Cross-Power Combo: Invisibility + Super Strength => Phantom Ambush
         AttackEntityCallback.EVENT.register((player, world, hand, target, hitResult) -> {
             if (world.isClientSide() || !(player instanceof ServerPlayer attacker) || !(target instanceof LivingEntity living)) {
                 return InteractionResult.PASS;
             }
             PlayerPowerData data = ModAttachments.get(attacker);
             if (!data.isSuppressed() && data.invisibilityActive() && data.hasPower(PowerType.STRENGTH)) {
-                // Break invisibility for a massive ambush strike
                 ModAttachments.set(attacker, data.withStates(
                     data.flightActive(), data.speedAuraActive(), data.strengthAuraActive(), false,
                     data.phasingTicksRemaining(), data.suppressedTicksRemaining(), data.energy()
@@ -65,7 +70,9 @@ public final class PowerEventHandlers {
                     living.hurtServer(sl, sl.damageSources().playerAttack(attacker), 6.0f + data.getTier(PowerType.STRENGTH) * 2.0f);
                     Vec3 kb = attacker.getLookAngle().normalize().scale(1.4);
                     living.push(kb.x, 0.45, kb.z);
-                    living.hurtMarked = true;
+                    if (living instanceof ServerPlayer sp) {
+                        sp.connection.send(new ClientboundSetEntityMotionPacket(sp));
+                    }
                     sl.playSound(null, living.blockPosition(), SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.3f, 0.7f);
                 }
             }
