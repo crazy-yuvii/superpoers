@@ -9,7 +9,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -19,7 +21,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -50,6 +52,12 @@ public final class PowerManager {
     private static final Map<UUID, Integer> SLAM_PENDING_TICKS = new HashMap<>();
     private static final Map<UUID, Integer> FALL_IMMUNITY_TICKS = new HashMap<>();
     private static final Map<UUID, Integer> BLAZING_DASH_TICKS = new HashMap<>();
+
+    private static void syncVelocity(Entity entity) {
+        if (entity instanceof ServerPlayer sp) {
+            sp.connection.send(new ClientboundSetEntityMotionPacket(sp));
+        }
+    }
 
     public static void handleAction(ServerPlayer player, PowerActionPayload.Action action) {
         if (RitualManager.isInRitual(player)) return;
@@ -111,9 +119,8 @@ public final class PowerManager {
                 double strength = 1.65 + (tier - 1) * 0.45;
                 Vec3 look = player.getLookAngle().normalize();
                 player.setDeltaMovement(look.x * strength, Math.max(0.25, look.y * strength * 0.7), look.z * strength);
-                player.hurtMarked = true;
+                syncVelocity(player);
                 FALL_IMMUNITY_TICKS.put(player.getUUID(), 40);
-                // Combo: Speed + Elemental => Blazing Dash fire trail!
                 if (data.hasPower(PowerType.ELEMENTAL)) {
                     BLAZING_DASH_TICKS.put(player.getUUID(), 20);
                 }
@@ -152,7 +159,7 @@ public final class PowerManager {
                 double up = 0.95 + (tier - 1) * 0.25;
                 Vec3 look = player.getLookAngle();
                 player.setDeltaMovement(look.x * 0.75, up, look.z * 0.75);
-                player.hurtMarked = true;
+                syncVelocity(player);
                 SLAM_PENDING_TICKS.put(player.getUUID(), 80);
                 FALL_IMMUNITY_TICKS.put(player.getUUID(), 100);
                 player.level().playSound(null, player.blockPosition(), SoundEvents.IRON_GOLEM_ATTACK, SoundSource.PLAYERS, 1.0f, 0.8f);
@@ -176,7 +183,7 @@ public final class PowerManager {
                 Vec3 look = player.getLookAngle().normalize();
                 double speed = 1.9 + (tier - 1) * 0.55;
                 player.setDeltaMovement(look.scale(speed));
-                player.hurtMarked = true;
+                syncVelocity(player);
                 if (player.level() instanceof ServerLevel sl) {
                     sl.sendParticles(ParticleTypes.SONIC_BOOM, player.getX(), player.getY() + 1.0, player.getZ(), 1, 0, 0, 0, 0);
                     sl.playSound(null, player.blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 1.0f, 1.3f);
@@ -198,8 +205,7 @@ public final class PowerManager {
                     double launch = 2.0 + (tier - 1) * 0.65;
                     Vec3 dir = player.getLookAngle().normalize().scale(launch);
                     held.setDeltaMovement(dir.x, dir.y + 0.35, dir.z);
-                    held.hurtMarked = true;
-                    // Combo: Telekinesis + Elemental => Storm Grip lightning strike on launch!
+                    syncVelocity(held);
                     if (data.hasPower(PowerType.ELEMENTAL)) {
                         spawnLightning(sl, held.position(), player);
                     }
@@ -245,13 +251,11 @@ public final class PowerManager {
         PlayerPowerData data = ModAttachments.get(player);
         UUID uuid = player.getUUID();
 
-        // Tick temporary protection/combo timers
         FALL_IMMUNITY_TICKS.computeIfPresent(uuid, (k, v) -> v > 1 ? v - 1 : null);
         if (FALL_IMMUNITY_TICKS.containsKey(uuid)) {
             player.fallDistance = 0.0f;
         }
 
-        // Blazing Dash trail
         Integer blazeTicks = BLAZING_DASH_TICKS.get(uuid);
         if (blazeTicks != null) {
             if (player.level() instanceof ServerLevel sl) {
@@ -264,7 +268,6 @@ public final class PowerManager {
             else BLAZING_DASH_TICKS.put(uuid, blazeTicks - 1);
         }
 
-        // Ground Slam landing detection (with Flight + Strength = Meteor Drop combo!)
         Integer slamTicks = SLAM_PENDING_TICKS.get(uuid);
         if (slamTicks != null) {
             if (slamTicks < 75 && player.onGround()) {
@@ -277,7 +280,6 @@ public final class PowerManager {
             }
         }
 
-        // Telekinesis hold physics
         UUID heldId = TELEKINESIS_HELD.get(uuid);
         if (heldId != null) {
             if (data.isSuppressed() || !data.hasPower(PowerType.TELEKINESIS) || !(player.level() instanceof ServerLevel sl)) {
@@ -291,7 +293,7 @@ public final class PowerManager {
                     Vec3 pull = holdPos.subtract(held.position()).scale(0.35);
                     held.setDeltaMovement(pull);
                     held.fallDistance = 0.0f;
-                    held.hurtMarked = true;
+                    syncVelocity(held);
                     if (gameTime % 3 == 0) {
                         sl.sendParticles(ParticleTypes.ENCHANT, held.getX(), held.getY() + held.getBbHeight() * 0.5, held.getZ(), 3, 0.2, 0.2, 0.2, 0.01);
                     }
@@ -299,7 +301,6 @@ public final class PowerManager {
             }
         }
 
-        // Passive attribute modifiers (Speed & Strength)
         updateAttribute(player, Attributes.MOVEMENT_SPEED, SPEED_MOD_ID,
             !data.isSuppressed() && data.speedAuraActive() && data.hasPower(PowerType.SPEED),
             0.35 + (data.getTier(PowerType.SPEED) - 1) * 0.20,
@@ -310,12 +311,10 @@ public final class PowerManager {
             4.0 + (data.getTier(PowerType.STRENGTH) - 1) * 3.0,
             AttributeModifier.Operation.ADD_VALUE);
 
-        // Invisibility effect sync
         if (!data.isSuppressed() && data.invisibilityActive() && data.hasPower(PowerType.PHASING)) {
             player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 15, 0, false, false, false));
         }
 
-        // Phasing physics + anti-suffocation auto-eject
         int nextPhase = data.phasingTicksRemaining();
         if (nextPhase > 0 && !data.isSuppressed()) {
             player.noPhysics = true;
@@ -328,7 +327,6 @@ public final class PowerManager {
             player.noPhysics = false;
         }
 
-        // Flight enforcement
         if (!player.isCreative() && !player.isSpectator()) {
             boolean shouldFly = !data.isSuppressed() && data.flightActive() && data.hasPower(PowerType.FLIGHT);
             if (player.getAbilities().mayfly != shouldFly) {
@@ -338,7 +336,6 @@ public final class PowerManager {
             }
         }
 
-        // Energy regen & continuous drain
         float energy = data.energy();
         float drain = 0.0f;
         if (data.flightActive() && player.getAbilities().flying) drain += 0.14f;
@@ -366,7 +363,6 @@ public final class PowerManager {
 
         int nextSuppressed = Math.max(0, data.suppressedTicksRemaining() - 1);
 
-        // Save synced state periodically or whenever state flags change
         if (flight != data.flightActive()
             || invis != data.invisibilityActive()
             || nextPhase != data.phasingTicksRemaining()
@@ -378,7 +374,6 @@ public final class PowerManager {
             ));
         }
 
-        // Subtle Tier-3 / Overload 3rd-person visual aura for SMP spectators & clips
         if (gameTime % 6 == 0 && data.isOverloaded() && !data.invisibilityActive() && player.level() instanceof ServerLevel sl) {
             PowerType active = data.activePower();
             if (active != null) {
@@ -402,7 +397,7 @@ public final class PowerManager {
             target.hurtServer(sl, sl.damageSources().playerAttack(player), damage);
             Vec3 push = target.position().subtract(player.position()).normalize().scale(meteorCombo ? 1.5 : 1.0);
             target.push(push.x, meteorCombo ? 0.85 : 0.55, push.z);
-            target.hurtMarked = true;
+            syncVelocity(target);
         }
 
         sl.sendParticles(ParticleTypes.EXPLOSION_EMITTER, player.getX(), player.getY() + 0.2, player.getZ(), meteorCombo ? 2 : 1, 0.5, 0.1, 0.5, 0);
@@ -435,8 +430,11 @@ public final class PowerManager {
     }
 
     private static void spawnLightning(ServerLevel sl, Vec3 pos, ServerPlayer cause) {
-        LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(sl, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
-        if (bolt != null) {
+        Entity created = BuiltInRegistries.ENTITY_TYPE
+            .getOptional(Identifier.fromNamespaceAndPath("minecraft", "lightning_bolt"))
+            .map(type -> type.create(sl, EntitySpawnReason.TRIGGERED))
+            .orElse(null);
+        if (created instanceof LightningBolt bolt) {
             bolt.setPos(pos.x, pos.y, pos.z);
             bolt.setCause(cause);
             sl.addFreshEntity(bolt);
