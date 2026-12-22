@@ -1,23 +1,24 @@
 package com.draco.superpowers.mixin;
 
 import com.draco.superpowers.data.ModAttachments;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(ServerGamePacketListenerImpl.class)
+@Mixin(LivingEntity.class)
 public abstract class ServerGamePacketListenerImplMixin {
-    @Shadow
-    public ServerPlayer player;
-
-    @Redirect(
-        method = "handleMovePlayer",
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;isSpectator()Z")
-    )
-    private boolean superpowerssmp$allowPhasingMovement(ServerPlayer instance) {
-        return instance.isSpectator() || ModAttachments.get(instance).isPhasing();
+    @Inject(method = "aiStep", at = @At("HEAD"), require = 0)
+    private void superpowerssmp$allowPhasingMovement(CallbackInfo ci) {
+        if ((Object) this instanceof Player player && ModAttachments.get(player).isPhasing()) {
+            player.noPhysics = true;
+            Vec3 vel = player.getDeltaMovement();
+            if (!player.isShiftKeyDown() && vel.y < 0.0) {
+                player.setDeltaMovement(vel.x, 0.0, vel.z);
+            }
+        }
     }
 }
