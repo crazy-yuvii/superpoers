@@ -79,7 +79,7 @@ public final class RitualManager {
     }
 
     public static void tickServer(MinecraftServer server) {
-        Iterator> it = ACTIVE.entrySet().iterator();
+        var it = ACTIVE.entrySet().iterator();
         while (it.hasNext()) {
             ActiveRitual ritual = it.next().getValue();
             ServerPlayer player = server.getPlayerList().getPlayer(ritual.playerUuid);
