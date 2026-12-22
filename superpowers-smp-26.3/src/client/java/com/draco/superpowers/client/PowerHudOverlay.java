@@ -11,10 +11,6 @@ import net.minecraft.network.chat.Component;
 
 import java.util.List;
 
-/**
- * Clean dark glassmorphism HUD overlay for Minecraft 26.3 (GuiGraphicsExtractor).
- * Press H to toggle off cleanly for thumbnails or cinematic SMP shots.
- */
 public final class PowerHudOverlay {
     private static boolean hudEnabled = true;
 
@@ -24,7 +20,7 @@ public final class PowerHudOverlay {
 
     public static void extract(GuiGraphicsExtractor graphics, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
-        if (!hudEnabled || mc.player == null || mc.gui.hud.isHidden()) return;
+        if (!hudEnabled || mc.player == null || mc.options.hideGui) return;
 
         PlayerPowerData data = ModAttachments.get(mc.player);
         List<PowerType> unlocked = data.unlockedOrdered();
@@ -39,7 +35,6 @@ public final class PowerHudOverlay {
         int x = 10;
         int y = graphics.guiHeight() - panelH - 12;
 
-        // Dark translucent glass card + subtle border
         graphics.fill(x, y, x + panelW, y + panelH, 0xB811131A);
         int accent = data.isSuppressed() ? 0xFFDC2626 : active.argbColor();
         graphics.fill(x, y, x + panelW, y + 2, accent);
@@ -48,7 +43,6 @@ public final class PowerHudOverlay {
         String header = active.displayName() + " [T" + tier + "]";
         graphics.text(font, Component.literal(header), x + 7, y + 7, accent, true);
 
-        // Energy bar
         int barX = x + 7;
         int barY = y + 20;
         int barW = panelW - 14;
@@ -62,7 +56,6 @@ public final class PowerHudOverlay {
             : "[R] Primary  [V] Alt  [G] Swap";
         graphics.text(font, Component.literal(status), x + 7, y + 31, 0xFFCBD5E1, false);
 
-        // Stacked powers strip (shows all owned powers & tiers at a glance)
         if (unlocked.size() > 1) {
             int chipX = x + 7;
             int chipY = y + 43;
