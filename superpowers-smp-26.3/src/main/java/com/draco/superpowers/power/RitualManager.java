@@ -8,7 +8,10 @@ import com.draco.superpowers.network.RitualAnimPayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -16,7 +19,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
@@ -27,13 +30,6 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * Drives the 2.5-second (50 tick) 3rd-person cinematic orb awakening ritual:
- * - Levitates player smoothly
- * - Spawns a spinning floating ItemDisplay orb in front of the player
- * - Spirals color-coded energy particles inward
- * - Triggers radial shockwave, sky pillar, and broadcast S2C animation payload
- */
 public final class RitualManager {
     private static final int DURATION_TICKS = 50;
 
@@ -62,8 +58,12 @@ public final class RitualManager {
         if (!(player.level() instanceof ServerLevel level)) return;
 
         UUID displayUuid = null;
-        Display.ItemDisplay display = EntityType.ITEM_DISPLAY.create(level, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
-        if (display != null) {
+        Entity created = BuiltInRegistries.ENTITY_TYPE
+            .getOptional(Identifier.fromNamespaceAndPath("minecraft", "item_display"))
+            .map(type -> type.create(level, EntitySpawnReason.TRIGGERED))
+            .orElse(null);
+
+        if (created instanceof Display.ItemDisplay display) {
             display.setItemStack(orbStack.copy());
             Vec3 front = player.position().add(player.getLookAngle().scale(1.1)).add(0, 1.4, 0);
             display.setPos(front.x, front.y, front.z);
@@ -79,7 +79,7 @@ public final class RitualManager {
     }
 
     public static void tickServer(MinecraftServer server) {
-        Iterator<Map.Entry<UUID, ActiveRitual>> it = ACTIVE.entrySet().iterator();
+        Iterator> it = ACTIVE.entrySet().iterator();
         while (it.hasNext()) {
             ActiveRitual ritual = it.next().getValue();
             ServerPlayer player = server.getPlayerList().getPlayer(ritual.playerUuid);
@@ -92,14 +92,12 @@ public final class RitualManager {
             ritual.ticksElapsed++;
             float progress = Math.min(1.0f, ritual.ticksElapsed / (float) DURATION_TICKS);
 
-            // Smooth levitation hover ~1.4 blocks above start position
             double targetY = ritual.originPos.y + Math.sin(progress * Math.PI * 0.65) * 1.45;
             double dy = (targetY - player.getY()) * 0.25;
             player.setDeltaMovement(0.0, dy, 0.0);
-            player.hurtMarked = true;
+            player.connection.send(new ClientboundSetEntityMotionPacket(player));
             player.fallDistance = 0.0f;
 
-            // Update spinning floating orb display in front of chest
             if (ritual.displayUuid != null) {
                 Entity display = level.getEntity(ritual.displayUuid);
                 if (display != null) {
@@ -113,7 +111,6 @@ public final class RitualManager {
                 }
             }
 
-            // Inward color-coded particle spiral
             DustParticleOptions dust = new DustParticleOptions(ritual.power.argbColor() & 0xFFFFFF, 1.4f);
             double spiralRadius = (1.0 - progress) * 2.4 + 0.2;
             for (int arm = 0; arm < 3; arm++) {
@@ -145,15 +142,15 @@ public final class RitualManager {
 
         ModNetworking.broadcastRitual(player, ritual.power.id(), RitualAnimPayload.PHASE_BURST);
 
-        // Radial shockwave push (non-lethal, dramatic for SMP clips)
         AABB box = player.getBoundingBox().inflate(6.0);
         for (LivingEntity nearby : level.getEntitiesOfClass(LivingEntity.class, box, e -> e != player)) {
             Vec3 push = nearby.position().subtract(player.position()).normalize().scale(1.15);
             nearby.push(push.x, 0.45, push.z);
-            nearby.hurtMarked = true;
+            if (nearby instanceof ServerPlayer sp) {
+                sp.connection.send(new ClientboundSetEntityMotionPacket(sp));
+            }
         }
 
-        // Sky pillar & shockwave ring particles
         DustParticleOptions dust = new DustParticleOptions(ritual.power.argbColor() & 0xFFFFFF, 2.0f);
         for (int i = 0; i < 32; i++) {
             double a = (i / 32.0) * Math.PI * 2.0;
